@@ -84,10 +84,18 @@
     return (e._areaMap = map);
   }
   function areaOf(q, e) { return areaMap(e)[Math.floor((q.index - 1) / 45)] || q.discipline; }
+  // Aplica as correções locais (js/correcoes.js) e marca questões que parecem incompletas.
+  function corrigir(q) {
+    const c = (window.ENEM_CORRECOES || {})[q.year + "|" + q.index];
+    if (c) q = Object.assign({}, q, { correctAlternative: c.gab, alternatives: c.alternatives.map((a) => Object.assign({}, a, { isCorrect: a.letter === c.gab })), corrigida: true });
+    const alts = q.alternatives || [];
+    if (alts.length !== 5 || alts.some((a) => !a.text && !a.file) || (window.ENEM_INCOMPLETAS || []).includes(q.year + "|" + q.index)) q = Object.assign({}, q, { suspeita: true });
+    return q;
+  }
   function questionsFor(year, day, lang) {
     const e = exams[year]; if (!e) return [];
     const areas = D.DAYS[day].areas;
-    const list = e.questions.map((q) => Object.assign({}, q, { discipline: areaOf(q, e) }))
+    const list = e.questions.map((q) => Object.assign({}, q, { discipline: areaOf(q, e) })).map(corrigir)
       .filter((q) => areas.includes(q.discipline))
       .filter((q) => !q.language || q.language === lang);
     // questões ausentes da base pública: entram com o gabarito oficial e o enunciado aberto na fonte
@@ -583,11 +591,11 @@
       <div class="book"><article class="page turn-in-next" style="--page-color:${area.cor}">
         <div class="q-meta"><span class="q-num">Questão ${q.index}</span><span class="pill">${area.curto}</span>
           ${!mine ? '<span class="pill warn">em branco</span>' : mine === q.correctAlternative ? '<span class="pill ok">acertou</span>' : `<span class="pill bad">marcou ${mine}</span>`}
-          <span class="pill ok">gabarito ${q.correctAlternative}</span></div>
+          <span class="pill ok">gabarito ${q.correctAlternative}</span>${q.corrigida ? '<span class="pill">corrigida</span>' : ""}${q.suspeita ? '<span class="pill warn">possível erro na base</span>' : ""}</div>
         ${questionBody(q)}
         <div class="alts">${q.alternatives.map((a) => `<div class="alt ${a.letter === q.correctAlternative ? "correct" : a.letter === mine ? "wrong" : ""}">
           <span class="letter">${a.letter}</span><span class="alt-body">${a.text ? md(a.text) : ""}${a.file ? `<img data-src="${esc(a.file)}" alt="Alternativa ${a.letter}">` : ""}${!a.text && !a.file ? `Alternativa ${a.letter}` : ""}</span></div>`).join("")}</div>
-        ${q.externa ? `<p class="small muted" style="margin-top:16px">A resolução comentada desta questão está na fonte: <a href="${esc(q.externa.url)}" target="_blank" rel="noopener">${esc(q.externa.fonte)} ↗</a></p>` : `<div class="row" style="margin-top:16px"><button class="btn gold" id="explain">Explicar com IA</button></div>`}
+        ${q.externa ? `<p class="small muted" style="margin-top:16px">A resolução comentada desta questão está na fonte: <a href="${esc(q.externa.url)}" target="_blank" rel="noopener">${esc(q.externa.fonte)} ↗</a></p>` : `<div class="row" style="margin-top:16px"><button class="btn gold" id="explain">Explicar com IA</button> <button class="btn" id="conferir">Conferir com a prova oficial (IA)</button></div>`}
         <div id="explainBox"></div>
       </article></div>
       <div class="pager"><button class="btn" id="rPrev" ${i === 0 ? "disabled" : ""}>← Anterior</button>
@@ -613,6 +621,15 @@
         $("#explainBox").innerHTML = `<div class="ai-box md">${md(t)}</div>`;
       } catch (e) { $("#explainBox").innerHTML = `<div class="ai-box">${esc(e.message)}</div>`; }
       b.disabled = false; b.textContent = "Explicar com IA";
+    });
+    $("#conferir") && ($("#conferir").onclick = async () => {
+      const b = $("#conferir"); b.disabled = true; b.innerHTML = '<span class="spinner"></span> Pesquisando a prova oficial…';
+      try {
+        const r = await AI.conferirQuestao({ q, area: area.nome });
+        const veredito = r.confere === true ? "✅ Confere com a prova oficial." : r.confere === false ? "⚠️ Divergência encontrada." : "Não foi possível confirmar.";
+        $("#explainBox").innerHTML = `<div class="ai-box md"><p><b>${veredito}</b>${r.gabaritoOficial ? ` Gabarito oficial: <b>${esc(r.gabaritoOficial)}</b> (base: ${q.correctAlternative}).` : ""}</p>${r.problemas && r.problemas.length ? "<ul>" + r.problemas.map((x) => `<li>${esc(x)}</li>`).join("") + "</ul>" : ""}${r.fonte ? `<p class="small muted">Fonte: ${esc(r.fonte)}</p>` : ""}</div>`;
+      } catch (e) { $("#explainBox").innerHTML = `<div class="ai-box">${esc(e.message)}</div>`; }
+      b.disabled = false; b.textContent = "Conferir com a prova oficial (IA)";
     });
   }
 

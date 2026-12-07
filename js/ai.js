@@ -4,7 +4,7 @@
   const DEFAULT_MODEL = "gemini-flash-latest"; // melhor modelo gratuito; se faltar cota, cai para os seguintes
   const FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"];
 
-  async function call(prompt, { json = false } = {}) {
+  async function call(prompt, { json = false, search = false } = {}) {
     const key = DEFAULT_KEY;
     const models = [DEFAULT_MODEL, ...FALLBACK_MODELS.filter((m) => m !== DEFAULT_MODEL)];
     const endpoints = [
@@ -13,8 +13,9 @@
     ];
     const body = {
       contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: Object.assign({ temperature: 0.2 }, json ? { responseMimeType: "application/json" } : {})
+      generationConfig: Object.assign({ temperature: 0.2 }, json && !search ? { responseMimeType: "application/json" } : {})
     };
+    if (search) body.tools = [{ google_search: {} }]; // a IA pesquisa na web (busca do Google) antes de responder
     const errors = [];
     for (const ep of endpoints) {
       for (const m of models) {
@@ -129,6 +130,25 @@ Estruture a resposta em: 1) o que a questão pede; 2) resolução passo a passo;
     return call(prompt);
   }
 
+  // Confere uma questão com a prova oficial: a IA PESQUISA na web o caderno azul do Enem e compara
+  // enunciado, alternativas e gabarito com o que está salvo no simulador.
+  async function conferirQuestao({ q, area }) {
+    const alts = (q.alternatives || []).map((a) => `${a.letter}) ${a.text || (a.file ? "[alternativa em imagem]" : "[VAZIA]")}`).join("\n");
+    const prompt = `Você é um revisor de provas do Exame Nacional do Ensino Médio. Use a busca na web para localizar a questão ${q.index} do Enem ${q.year} (caderno azul, ${area}) em fontes confiáveis (Inep, Descomplica, Plataforma Assaad, Projeto Agatha, Brasil Escola) e compare com a versão salva no simulador.
+Atenção a erros comuns da base: alternativa "0" descartada (letras deslocadas), alternativa faltando, texto cortado, gabarito diferente do oficial, enunciado de outra questão.
+
+Versão do simulador:
+${q.context ? "Texto-base: " + q.context.replace(/!\[[^\]]*\]\([^)]*\)/g, "[imagem]").slice(0, 1500) : ""}
+${q.alternativesIntroduction ? "Comando: " + q.alternativesIntroduction : ""}
+${alts}
+Gabarito no simulador: ${q.correctAlternative}
+
+Responda SOMENTE com um JSON válido, sem texto fora dele:
+{"confere": true|false|null, "gabaritoOficial": "letra ou vazio", "problemas": ["cada divergência encontrada, com o texto correto"], "fonte": "site consultado"}
+Use "confere": null se não conseguir achar a questão oficial. Não invente: na dúvida, use null.`;
+    return parseJSON(await call(prompt, { json: true, search: true }));
+  }
+
   // Lê um lote de questões e indica a matéria e o assunto de cada uma.
   async function classificarQuestoes(lote) {
     const prompt = `Você é um professor especialista no Exame Nacional do Ensino Médio. Para cada questão abaixo, identifique a MATÉRIA (por exemplo: Biologia, Química, Física, História, Geografia, Filosofia, Sociologia, Matemática, Literatura, Língua portuguesa, Artes, Educação Física) e o ASSUNTO principal cobrado.
@@ -165,5 +185,5 @@ ${JSON.stringify(resumo)}`;
     return call(prompt);
   }
 
-  window.EnemAI = { corrigirRedacao, explicarQuestao, classificarQuestoes, planoDeEstudo, DEFAULT_MODEL };
+  window.EnemAI = { corrigirRedacao, explicarQuestao, conferirQuestao, classificarQuestoes, planoDeEstudo, DEFAULT_MODEL };
 })();
